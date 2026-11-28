@@ -24,6 +24,7 @@ enum Prefs {
     // Screen corners
     @Pref("corners.radius") static var cornerRadius: Double = 12
     @Pref("corners.blackMenuBar") static var blackMenuBar: Bool = true
+    @Pref("corners.whiteMenuBarText") static var whiteMenuBarText: Bool = true
     @Pref("corners.belowMenuBar") static var cornersBelowMenuBar: Bool = true
     @Pref("corners.hideFromCapture") static var hideCornersFromCapture: Bool = true
 

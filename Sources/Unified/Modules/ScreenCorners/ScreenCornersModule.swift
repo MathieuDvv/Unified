@@ -12,25 +12,61 @@ final class ScreenCornersModule: Module {
     let toggleHotkey: String? = "ctrl+alt+shift+b"
 
     private var windows: [NSWindow] = []
-    private var screenObserver: NSObjectProtocol?
+    private var observers: [(NotificationCenter, NSObjectProtocol)] = []
+    private let wallpaper = MenuBarWallpaper()
+    private var pendingWallpaperSync: DispatchWorkItem?
 
     func start() {
         rebuild()
-        screenObserver = NotificationCenter.default.addObserver(
-            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
-        ) { [weak self] _ in self?.rebuild() }
+        func on(_ center: NotificationCenter, _ name: Notification.Name, _ handler: @escaping () -> Void) {
+            observers.append((center, center.addObserver(forName: name, object: nil, queue: .main) { _ in handler() }))
+        }
+        on(.default, NSApplication.didChangeScreenParametersNotification) { [weak self] in self?.rebuild() }
+        // Each Space can have its own wallpaper; re-check after switching,
+        // after wake, and when the wallpaper is changed.
+        on(NSWorkspace.shared.notificationCenter, NSWorkspace.activeSpaceDidChangeNotification) { [weak self] in
+            self?.scheduleWallpaperSync()
+        }
+        on(NSWorkspace.shared.notificationCenter, NSWorkspace.didWakeNotification) { [weak self] in
+            self?.scheduleWallpaperSync()
+        }
+        on(DistributedNotificationCenter.default(), Notification.Name("com.apple.desktop")) { [weak self] in
+            self?.scheduleWallpaperSync()
+        }
     }
 
     func stop() {
-        if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
-        screenObserver = nil
+        observers.forEach { $0.0.removeObserver($0.1) }
+        observers.removeAll()
+        pendingWallpaperSync?.cancel()
+        if let screen = targetScreen { wallpaper.restore(on: screen) }
         tearDown()
+    }
+
+    /// Black-strip wallpaper while the black bar and white text are both on,
+    /// the original otherwise. Debounced: macOS reports a wallpaper change
+    /// about a second late, and acting on the stale value would fight it.
+    private func scheduleWallpaperSync(after delay: TimeInterval = 0.6) {
+        pendingWallpaperSync?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, let screen = self.targetScreen else { return }
+            if Prefs.blackMenuBar && Prefs.whiteMenuBarText {
+                self.wallpaper.apply(on: screen, barHeight: Self.menuBarHeight(of: screen))
+            } else {
+                self.wallpaper.restore(on: screen)
+            }
+        }
+        pendingWallpaperSync = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
     func menuItems() -> [NSMenuItem] {
         [
             ActionItem("Black Menu Bar", checked: Prefs.blackMenuBar) { [weak self] in
                 Prefs.blackMenuBar.toggle(); self?.rebuild()
+            },
+            ActionItem("White Menu Bar Text", checked: Prefs.whiteMenuBarText) { [weak self] in
+                Prefs.whiteMenuBarText.toggle(); self?.scheduleWallpaperSync(after: 0)
             },
             ActionItem("Corners Below Menu Bar", checked: Prefs.cornersBelowMenuBar) { [weak self] in
                 Prefs.cornersBelowMenuBar.toggle(); self?.rebuild()
@@ -78,6 +114,7 @@ final class ScreenCornersModule: Module {
             }
         }
         windows.forEach { $0.orderFrontRegardless() }
+        scheduleWallpaperSync()
     }
 
     private func tearDown() {

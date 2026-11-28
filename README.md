@@ -98,11 +98,16 @@ The names are:
 - A black strip behind the menu bar makes the notch disappear.
 - Four rounded corners, from 6 to 24 pt, sit just below the menu bar or at the screen edge.
 - The overlays are hidden from screenshots and recordings by default.
+- The menu bar text is forced to white while the black bar is on (see below).
 - It works on the built-in display only.
 
 It uses five tiny layer-backed windows and does no drawing work after they are set up.
 
-> macOS picks the menu bar's text colour from your wallpaper, so with a light wallpaper the text can come out dark on the black bar. Use Dark Mode, a dark wallpaper, or macOS's own menu bar background setting.
+**White menu bar text.** macOS picks the menu bar's text colour from the *wallpaper* behind it and ignores windows, so on a bright wallpaper the text would be dark on the black bar. While the black bar is on, Unified therefore shows a copy of your wallpaper with the menu bar strip painted black, and macOS switches the text to white.
+- The copies are cached in `~/Library/Application Support/Unified/Wallpapers`.
+- Each Space's wallpaper is handled.
+- Your original comes back when you turn off **White Menu Bar Text**, the black bar or Screen Corners, or quit Unified.
+- Dynamic and aerial wallpapers can't be copied, so they are left as they are.
 
 ### Tiling
 
