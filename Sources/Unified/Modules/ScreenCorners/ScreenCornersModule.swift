@@ -53,6 +53,7 @@ final class ScreenCornersModule: Module {
     }
 
     private func rebuild() {
+        DebugLog.log("CORNERS rebuild")
         tearDown()
         guard let screen = targetScreen else { return }
         let frame = screen.frame

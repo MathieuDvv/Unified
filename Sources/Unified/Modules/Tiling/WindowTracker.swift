@@ -57,13 +57,16 @@ final class WindowTracker {
             self.delegate?.windowsChanged(settle: 0)
         }
         on(NSWorkspace.didActivateApplicationNotification) { [weak self] app in
+            DebugLog.log("app activated: \(app?.localizedName ?? "?") spaces now \(Spaces.currentSpaceIDs())")
             guard let self, let app, self.apps[app.processIdentifier] == nil else { return }
             self.watch(app)
             self.sync(pid: app.processIdentifier)
         }
         on(NSWorkspace.didHideApplicationNotification) { [weak self] _ in self?.delegate?.windowsChanged(settle: 0.1) }
         on(NSWorkspace.didUnhideApplicationNotification) { [weak self] _ in self?.delegate?.windowsChanged(settle: 0.1) }
-        on(NSWorkspace.activeSpaceDidChangeNotification) { [weak self] _ in self?.scanAll() }
+        // Wait for the Space swipe animation to finish before touching anything.
+        on(NSWorkspace.activeSpaceDidChangeNotification) { [weak self] _ in DebugLog.log("SPACE CHANGED → current \(Spaces.currentSpaceIDs()), front app \(NSWorkspace.shared.frontmostApplication?.localizedName ?? "?")")
+            self?.scanAll(settle: 0.5) }
 
         scanAll()
     }
@@ -77,7 +80,7 @@ final class WindowTracker {
     }
 
     /// Full rescan of every regular app.
-    func scanAll() {
+    func scanAll(settle: TimeInterval = 0.05) {
         let running = NSWorkspace.shared.runningApplications.filter {
             $0.activationPolicy == .regular && $0.processIdentifier != ownPID
         }
@@ -85,7 +88,7 @@ final class WindowTracker {
         for pid in apps.keys where !alive.contains(pid) { apps.removeValue(forKey: pid)?.invalidate() }
         for app in running where apps[app.processIdentifier] == nil { watch(app) }
         for pid in apps.keys { sync(pid: pid, notify: false) }
-        delegate?.windowsChanged(settle: 0.05)
+        delegate?.windowsChanged(settle: settle)
     }
 
     private func watch(_ app: NSRunningApplication) {

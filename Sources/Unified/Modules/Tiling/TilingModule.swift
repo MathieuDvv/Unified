@@ -141,8 +141,13 @@ final class TilingModule: Module, WindowTrackerDelegate {
     private func layoutNow() {
         pendingLayout?.cancel()
         guard running, !paused else { return }
+        // On screen *and* on the Space being shown: during a Space swipe both
+        // Spaces' windows count as on screen, and touching a window from the
+        // other Space would make macOS jump back to it.
         let visible = WindowTracker.onScreenWindowIDs()
-        let candidates = order.compactMap { tracker.windows[$0] }.filter { visible.contains($0.id) && !$0.isFullscreen }
+        let onScreen = order.filter { visible.contains($0) }
+        let current = Spaces.onCurrentSpace(onScreen)
+        let candidates = onScreen.filter { current.contains($0) }.compactMap { tracker.windows[$0] }.filter { !$0.isFullscreen }
 
         // Group windows by the screen holding their center.
         let screens = NSScreen.screens.map { (screen: $0, ax: ScreenGeometry.flip($0.frame)) }
@@ -166,6 +171,7 @@ final class TilingModule: Module, WindowTrackerDelegate {
             }
         }
         slots = newSlots
+        DebugLog.log("layout: \(candidates.count) tiled of \(onScreen.count) on screen, \(order.count) known")
     }
 
     private func apply(_ target: CGRect, to window: TrackedWindow) {
@@ -178,6 +184,7 @@ final class TilingModule: Module, WindowTrackerDelegate {
         let app = AXUIElementCreateApplication(window.pid)
         let enhanced = app.value("AXEnhancedUserInterface") as Bool? ?? false
         if enhanced { app.set("AXEnhancedUserInterface", kCFBooleanFalse) }
+        DebugLog.log("MOVE \(window.bundleID ?? "?") #\(window.id) spaces \(Spaces.spaceIDs(of: window.id)) current \(Spaces.currentSpaceIDs()) → \(target)")
         window.element.setFrame(target)
         if enhanced { app.set("AXEnhancedUserInterface", kCFBooleanTrue) }
     }
@@ -313,6 +320,7 @@ final class TilingModule: Module, WindowTrackerDelegate {
 
     private func raise(_ id: CGWindowID) {
         guard let window = tracker.windows[id] else { return }
+        DebugLog.log("RAISE \(window.bundleID ?? "?") #\(id)")
         window.element.set(kAXMainAttribute, kCFBooleanTrue)
         AXUIElementPerformAction(window.element, kAXRaiseAction as CFString)
         NSRunningApplication(processIdentifier: window.pid)?.activate()

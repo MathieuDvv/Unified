@@ -147,6 +147,22 @@ defaults write app.unified.Unified corners.radius -float 14
 
 All settings are declared in one place: [`Sources/Unified/Core/Settings.swift`](Sources/Unified/Core/Settings.swift).
 
+### Debug log
+
+To diagnose odd behaviour, turn on the debug log and relaunch Unified:
+
+```bash
+defaults write app.unified.Unified debug -bool true
+```
+
+It writes timestamped Space changes, app activations, window moves and overlay rebuilds to `~/Library/Logs/Unified.log`. It never records keystrokes. Turn it off with `defaults delete app.unified.Unified debug`.
+
+### Tiling and Spaces
+
+Unified only moves windows on the Space being shown, and it waits for a Space swipe to finish before re-tiling. Moving a window on another Space would make macOS jump there.
+
+If macOS still pulls you back to another Space on its own, an app with a hidden window on every Space is usually the cause. With *System Settings → Desktop & Dock → "When switching to an application, switch to a Space with open windows for the application"* on, macOS follows that app to its main window.
+
 ## Architecture
 
 ```
