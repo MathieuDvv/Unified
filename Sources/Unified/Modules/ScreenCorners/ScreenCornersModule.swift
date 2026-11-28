@@ -124,12 +124,16 @@ private final class OverlayWindow: NSWindow {
     override var canBecomeMain: Bool { false }
 }
 
+/// Exact #000000 (all channels zero, opaque), rather than AppKit's
+/// grey-scale black, so no color conversion can lift it above zero.
+private let pureBlack = CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)
+
 /// Plain black layer; no backing bitmap needed.
 private final class SolidView: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        layer?.backgroundColor = NSColor.black.cgColor
+        layer?.backgroundColor = pureBlack
     }
 
     @available(*, unavailable)
@@ -148,7 +152,7 @@ private final class CornerView: NSView {
         path.addEllipse(in: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2))
         shape.path = path
         shape.fillRule = .evenOdd
-        shape.fillColor = NSColor.black.cgColor
+        shape.fillColor = pureBlack
         shape.frame = bounds
         layer?.addSublayer(shape)
     }
