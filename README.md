@@ -221,3 +221,7 @@ Implement `Layout.frames(count:in:ratio:)` and append the layout to `allLayouts`
 - **No dependencies:** AppKit, Carbon hotkeys, the Accessibility API and IOKit only.
 - **Off means off:** a stopped module releases every observer, event tap, hotkey and window it created.
 - **Cheap overlays:** solid-colour layers and reused panels, never full-screen bitmaps.
+
+## License
+
+[MIT](LICENSE)
