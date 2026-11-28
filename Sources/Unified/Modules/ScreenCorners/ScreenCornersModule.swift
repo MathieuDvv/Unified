@@ -1,0 +1,157 @@
+import AppKit
+
+/// Cosmetic overlay: black rounded screen corners and a black menu bar that
+/// blends the notch away. Single screen by design (the built-in display, or
+/// the main one when there is none).
+///
+/// Cost: five tiny layer-backed windows with solid fills. No drawing loop,
+/// no timers; it only rebuilds when the screen configuration changes.
+final class ScreenCornersModule: Module {
+    let id = "corners"
+    let title = "Screen Corners"
+    let toggleHotkey: String? = "ctrl+alt+shift+b"
+
+    private var windows: [NSWindow] = []
+    private var screenObserver: NSObjectProtocol?
+
+    func start() {
+        rebuild()
+        screenObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+        ) { [weak self] _ in self?.rebuild() }
+    }
+
+    func stop() {
+        if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
+        screenObserver = nil
+        tearDown()
+    }
+
+    func menuItems() -> [NSMenuItem] {
+        [
+            ActionItem("Black Menu Bar", checked: Prefs.blackMenuBar) { [weak self] in
+                Prefs.blackMenuBar.toggle(); self?.rebuild()
+            },
+            ActionItem("Corners Below Menu Bar", checked: Prefs.cornersBelowMenuBar) { [weak self] in
+                Prefs.cornersBelowMenuBar.toggle(); self?.rebuild()
+            },
+            .choices("Corner Radius", options: [6, 8, 10, 12, 16, 20, 24].map { ("\(Int($0)) pt", Double($0)) },
+                     current: Prefs.cornerRadius) { [weak self] value in
+                Prefs.cornerRadius = value; self?.rebuild()
+            },
+            ActionItem("Hide from Screenshots", checked: Prefs.hideCornersFromCapture) { [weak self] in
+                Prefs.hideCornersFromCapture.toggle(); self?.rebuild()
+            },
+        ]
+    }
+
+    // MARK: - Overlay windows
+
+    private var targetScreen: NSScreen? {
+        // Prefer the notched built-in display.
+        NSScreen.screens.first { $0.safeAreaInsets.top > 0 } ?? NSScreen.main ?? NSScreen.screens.first
+    }
+
+    private func rebuild() {
+        tearDown()
+        guard let screen = targetScreen else { return }
+        let frame = screen.frame
+        let menuBarHeight = Self.menuBarHeight(of: screen)
+        let radius = CGFloat(Prefs.cornerRadius)
+
+        if Prefs.blackMenuBar {
+            // Just below the menu bar's own level: menu bar items stay on
+            // top, while app windows and the desktop stay underneath.
+            let bar = CGRect(x: frame.minX, y: frame.maxY - menuBarHeight, width: frame.width, height: menuBarHeight)
+            windows.append(makeWindow(bar, level: CGWindowLevelForKey(.mainMenuWindow) - 1, view: SolidView()))
+        }
+
+        if radius > 0 {
+            let top = Prefs.cornersBelowMenuBar ? frame.maxY - menuBarHeight : frame.maxY
+            let level = CGWindowLevelForKey(.overlayWindow)
+            for corner in Corner.allCases {
+                let x = corner.isLeft ? frame.minX : frame.maxX - radius
+                let y = corner.isTop ? top - radius : frame.minY
+                let rect = CGRect(x: x, y: y, width: radius, height: radius)
+                windows.append(makeWindow(rect, level: level, view: CornerView(corner: corner, radius: radius)))
+            }
+        }
+        windows.forEach { $0.orderFrontRegardless() }
+    }
+
+    private func tearDown() {
+        windows.forEach { $0.orderOut(nil) }
+        windows.removeAll()
+    }
+
+    private func makeWindow(_ rect: CGRect, level: CGWindowLevel, view: NSView) -> NSWindow {
+        let window = OverlayWindow(contentRect: rect, styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.hasShadow = false
+        window.ignoresMouseEvents = true
+        window.level = NSWindow.Level(rawValue: Int(level))
+        // All desktops, never in Mission Control/Cmd-Tab. Not in
+        // full-screen spaces (no fullScreenAuxiliary), where it would cover content.
+        window.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+        window.sharingType = Prefs.hideCornersFromCapture ? .none : .readOnly
+        window.animationBehavior = .none
+        window.contentView = view
+        window.setFrame(rect, display: false)
+        return window
+    }
+
+    private static func menuBarHeight(of screen: NSScreen) -> CGFloat {
+        let fromVisible = screen.frame.maxY - screen.visibleFrame.maxY
+        if fromVisible > 0 { return fromVisible }
+        // Menu bar set to auto-hide: fall back to the notch height or the bar thickness.
+        return max(screen.safeAreaInsets.top, NSStatusBar.system.thickness)
+    }
+}
+
+enum Corner: CaseIterable {
+    case topLeft, topRight, bottomLeft, bottomRight
+    var isLeft: Bool { self == .topLeft || self == .bottomLeft }
+    var isTop: Bool { self == .topLeft || self == .topRight }
+}
+
+/// Borderless window AppKit won't push out of the menu bar area.
+private final class OverlayWindow: NSWindow {
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+}
+
+/// Plain black layer; no backing bitmap needed.
+private final class SolidView: NSView {
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.backgroundColor = NSColor.black.cgColor
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+}
+
+/// Black square with a quarter circle cut out toward the screen center.
+private final class CornerView: NSView {
+    init(corner: Corner, radius: CGFloat) {
+        super.init(frame: CGRect(x: 0, y: 0, width: radius, height: radius))
+        wantsLayer = true
+        let shape = CAShapeLayer()
+        let path = CGMutablePath()
+        path.addRect(bounds)
+        let center = CGPoint(x: corner.isLeft ? radius : 0, y: corner.isTop ? 0 : radius)
+        path.addEllipse(in: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2))
+        shape.path = path
+        shape.fillRule = .evenOdd
+        shape.fillColor = NSColor.black.cgColor
+        shape.frame = bounds
+        layer?.addSublayer(shape)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+}
