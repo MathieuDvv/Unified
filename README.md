@@ -63,7 +63,10 @@ Window management uses Amethyst's defaults. `⌥⇧` is the main modifier and `�
 | `⌃⌥⇧ T` | Pause or resume tiling |
 | `⌥⇧ Z` | Rescan and retile |
 
-**Mouse:** drag a window onto another to swap them. Drag a column's edge to resize it.
+**Mouse:** drag a window onto another to swap them. Drag any edge to resize, and the layout keeps the new size:
+- **Column widths:** with 2 windows the split moves wherever you drag it; with 3 or more, the middle column does.
+- **Window heights:** a stacked window keeps the height you give it, and the rest of its column shares the remaining space.
+- Splits are remembered per layout and per window count. `⌥⇧ H` / `L` adjust the current split.
 
 ### Everything else
 

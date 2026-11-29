@@ -102,16 +102,25 @@ final class TilingModule: Module, WindowTrackerDelegate {
         allLayouts.first { $0.id == Prefs.layout } ?? allLayouts[0]
     }
 
-    private var ratio: CGFloat {
-        get { Prefs.ratios[layout.id].map { CGFloat($0) } ?? layout.defaultRatio }
-        set { Prefs.ratios[layout.id] = Double(min(max(newValue, 0.15), 0.85)) }
+    /// Main column share for `count` windows, remembered per layout and arrangement.
+    private func ratio(count: Int) -> CGFloat {
+        Prefs.ratios[layout.ratioKey(count: count)].map { CGFloat($0) } ?? layout.defaultRatio(count: count)
     }
+
+    private func setRatio(_ value: CGFloat, count: Int) {
+        Prefs.ratios[layout.ratioKey(count: count)] = Double(min(max(value, 0.15), 0.85))
+    }
+
+    /// Relative heights of windows inside a stack (default 1 = equal share).
+    /// Session-only: window numbers change from one launch to the next.
+    private var stackWeights: [CGWindowID: CGFloat] = [:]
 
     // MARK: - Tracker events
 
     func windowsChanged(settle: TimeInterval) {
         let known = tracker.windows
         manuallyFloated = manuallyFloated.filter { known[$0] != nil }
+        stackWeights = stackWeights.filter { known[$0.key] != nil }
         let floatingApps = Set(Prefs.floatingApps)
         func floats(_ w: TrackedWindow) -> Bool {
             !w.isTileable || manuallyFloated.contains(w.id) || floatingApps.contains(w.bundleID ?? "")
@@ -163,7 +172,8 @@ final class TilingModule: Module, WindowTrackerDelegate {
         var newSlots: [CGWindowID: Slot] = [:]
         for (screenIndex, windows) in groups where screenIndex < screens.count {
             let area = ScreenGeometry.flip(screens[screenIndex].screen.visibleFrame).insetBy(dx: gap / 2, dy: gap / 2)
-            let frames = layout.frames(count: windows.count, in: area, ratio: ratio)
+            let frames = layout.frames(count: windows.count, in: area, ratio: ratio(count: windows.count),
+                                       weights: windows.map { stackWeights[$0.id] ?? 1 })
             for (i, (window, rect)) in zip(windows, frames).enumerated() {
                 let target = rect.insetBy(dx: gap / 2, dy: gap / 2).integral
                 newSlots[window.id] = Slot(frame: target, index: i, count: windows.count, area: area)
@@ -202,11 +212,17 @@ final class TilingModule: Module, WindowTrackerDelegate {
         guard let window = tracker.windows[id], let frame = window.element.frame, let slot = slots[id] else {
             layoutNow(); return
         }
-        let resized = abs(frame.width - slot.frame.width) > 2 || abs(frame.height - slot.frame.height) > 2
-        if resized {
-            if let newRatio = layout.ratio(afterResizing: slot.index, count: slot.count, to: frame, in: slot.area) {
-                ratio = newRatio
+        let widthChanged = abs(frame.width - slot.frame.width) > 2
+        let heightChanged = abs(frame.height - slot.frame.height) > 2
+        if widthChanged || heightChanged {
+            // Measure in layout space: each tile is inset by half the gap.
+            let gap = CGFloat(Prefs.gap)
+            let outer = frame.insetBy(dx: -gap / 2, dy: -gap / 2)
+            if widthChanged,
+               let newRatio = layout.ratio(afterResizing: slot.index, count: slot.count, to: outer, in: slot.area) {
+                setRatio(newRatio, count: slot.count)
             }
+            if heightChanged { resizeInStack(id, slot: slot, to: outer.height) }
         } else {
             let mouse = NSEvent.mouseLocation
             let cursor = CGPoint(x: mouse.x, y: ScreenGeometry.primaryHeight - mouse.y)
@@ -217,6 +233,21 @@ final class TilingModule: Module, WindowTrackerDelegate {
             }
         }
         layoutNow()
+    }
+
+    /// The user changed a stacked window's height: give it a weight that
+    /// reproduces that height, scaling the rest of its column to fit.
+    private func resizeInStack(_ id: CGWindowID, slot: Slot, to newHeight: CGFloat) {
+        let gap = CGFloat(Prefs.gap)
+        let column = slots.filter {
+            $0.value.area == slot.area && abs($0.value.frame.minX - slot.frame.minX) < 2
+                && abs($0.value.frame.width - slot.frame.width) < 2
+        }
+        guard column.count > 1 else { return } // a full-height column has nothing to trade with
+        let total = column.values.reduce(0) { $0 + $1.frame.height + gap }
+        let height = min(max(newHeight, total * 0.1), total * 0.9)
+        let others = column.keys.filter { $0 != id }.reduce(0) { $0 + (stackWeights[$1] ?? 1) }
+        stackWeights[id] = height / (total - height) * others
     }
 
     // MARK: - Commands
@@ -255,7 +286,8 @@ final class TilingModule: Module, WindowTrackerDelegate {
     }
 
     private func adjustRatio(_ delta: CGFloat) {
-        ratio += delta
+        let count = focusedWindowID().flatMap { slots[$0]?.count } ?? slots.values.first?.count ?? 3
+        setRatio(ratio(count: count) + delta, count: count)
         layoutNow()
     }
 
@@ -324,20 +356,5 @@ final class TilingModule: Module, WindowTrackerDelegate {
         window.element.set(kAXMainAttribute, kCFBooleanTrue)
         AXUIElementPerformAction(window.element, kAXRaiseAction as CFString)
         NSRunningApplication(processIdentifier: window.pid)?.activate()
-    }
-}
-
-extension Layout {
-    /// New main ratio after the user dragged window `index` to `frame`, or nil.
-    func ratio(afterResizing index: Int, count: Int, to frame: CGRect, in area: CGRect) -> CGFloat? {
-        let share = frame.width / area.width
-        switch Self.id {
-        case ThreeColumnLayout.id where count >= 3:
-            return index == 0 ? share : 1 - 2 * share
-        case TallLayout.id where count >= 2:
-            return index == 0 ? share : 1 - share
-        default:
-            return nil
-        }
     }
 }
